@@ -6,7 +6,8 @@ const DEFAULT_OPTIONS = {
   currentState: "none",
   proxy1: { type: "socks5", host: "", port: 1080, proxyDNS: true },
   proxy2: { type: "socks5", host: "", port: 1080, proxyDNS: true },
-  reload: false
+  reload: false,
+  passthrough: ""
 };
 
 // --- SVG path data (Font Awesome icons) ---
@@ -103,9 +104,9 @@ function setIcon(renderFn) {
 }
 
 // --- Proxy settings ---
-function buildProxyValue(config) {
+function buildProxyValue(config, passthrough) {
   const hostPort = `${config.host}:${config.port}`;
-  const base = { proxyType: "manual", passthrough: "" };
+  const base = { proxyType: "manual", passthrough: passthrough || "" };
 
   switch (config.type) {
     case "http":
@@ -142,7 +143,7 @@ async function applyState(state, options) {
     if (!config || !config.host) {
       return false;
     }
-    proxyValue = buildProxyValue(config);
+    proxyValue = buildProxyValue(config, options.passthrough);
   }
 
   try {

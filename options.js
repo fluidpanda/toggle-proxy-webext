@@ -77,6 +77,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     loadSlot(slot, options[slot]);
   }
   el("reload").checked = options.reload || false;
+  el("passthrough").value = options.passthrough || "";
 
   // Type select -> update proxyDNS visibility + immediate save
   for (const slot of SLOTS) {
@@ -85,6 +86,13 @@ document.addEventListener("DOMContentLoaded", async () => {
       saveSlot(slot, true);
     });
   }
+
+  el("passthrough").addEventListener("input", () => {
+    clearTimeout(saveTimers.passthrough);
+    saveTimers.passthrough = setTimeout(() => {
+      browser.storage.local.set({ passthrough: el("passthrough").value });
+    }, 400);
+  });
 
   // All inputs -> auto-save
   document.querySelectorAll(".proxy-slot input, .proxy-slot select").forEach(input => {
