@@ -4,8 +4,8 @@ const STATES = ["none", "proxy1", "proxy2"];
 
 const DEFAULT_OPTIONS = {
   currentState: "none",
-  proxy1: { type: "socks5", host: "", port: 1080, proxyDNS: true },
-  proxy2: { type: "socks5", host: "", port: 1080, proxyDNS: true },
+  proxy1: { type: "socks5", host: "", port: 1080, proxyDNS: true, timezone: "" },
+  proxy2: { type: "socks5", host: "", port: 1080, proxyDNS: true, timezone: "" },
   reload: false,
   passthrough: ""
 };
@@ -131,8 +131,81 @@ function formatTitle(state, options) {
   if (!config || !config.host) {
     return `${label}: not configured`;
   }
-  return `${label}: ${config.type}://${config.host}:${config.port}`;
+  const timezone = config.timezone ? ` (${config.timezone})` : "";
+  return `${label}: ${config.type}://${config.host}:${config.port}${timezone}`;
 }
+
+// --- Timezone settings ---
+let timezoneRegistration = null;
+let activeTimezone = "";
+let timezoneRevision = Date.now();
+let timezoneWasEnabled = false;
+
+function getTimezone(state, options) {
+  const zone = state === "none" ? "" : options[state]?.timezone || "";
+  if (zone) new Intl.DateTimeFormat("en-US", { timeZone: zone });
+  return zone;
+}
+
+function updateTabTimezone(tabId, timezone, revision) {
+  return browser.scripting.executeScript({
+    target: { tabId, allFrames: true },
+    world: "MAIN",
+    injectImmediately: true,
+    func: installTimezone,
+    args: [timezone, revision]
+  }).catch(() => {
+    // Firefox prohibits injection into restricted pages and some frames.
+  });
+}
+
+async function applyTimezone(timezone) {
+  if (timezone === activeTimezone) return;
+
+  const revision = Math.max(Date.now(), timezoneRevision + 1);
+  let replacement = null;
+  if (timezone) {
+    // Register the exact same self-contained code used for existing tabs.
+    // The timezone is validated above and serialized as data, not executable code.
+    replacement = await browser.contentScripts.register({
+      matches: ["*://*/*"],
+      allFrames: true,
+      matchOriginAsFallback: true,
+      runAt: "document_start",
+      world: "MAIN",
+      js: [{
+        code: `(${installTimezone.toString()})(${JSON.stringify(timezone)}, ${revision});`
+      }]
+    });
+  }
+
+  try {
+    if (timezoneRegistration) await timezoneRegistration.unregister();
+  } catch (error) {
+    if (replacement) await replacement.unregister();
+    throw error;
+  }
+
+  timezoneRegistration = replacement;
+  activeTimezone = timezone;
+  timezoneRevision = revision;
+  timezoneWasEnabled = timezoneWasEnabled || Boolean(timezone);
+
+  // The registration above covers new documents. Update open ones without reloading.
+  browser.tabs.query({}).then(tabs => {
+    if (revision !== timezoneRevision) return;
+    for (const tab of tabs) {
+      if (tab.id !== undefined) updateTabTimezone(tab.id, timezone, revision);
+    }
+  }).catch(error => console.warn("[Toggle Proxy] Unable to enumerate tabs", error));
+}
+
+// Refresh restored or previously inaccessible documents when a tab finishes loading.
+browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (timezoneWasEnabled && changeInfo.status === "complete") {
+    updateTabTimezone(tabId, activeTimezone, timezoneRevision);
+  }
+});
 
 async function applyState(state, options) {
   let proxyValue;
@@ -147,7 +220,23 @@ async function applyState(state, options) {
   }
 
   try {
-    await browser.proxy.settings.set({ value: proxyValue });
+    const timezone = getTimezone(state, options);
+    const previous = await browser.proxy.settings.get({});
+    const applied = await browser.proxy.settings.set({ value: proxyValue });
+    if (applied === false) throw new Error("Firefox did not apply the proxy settings");
+
+    try {
+      await applyTimezone(timezone);
+    } catch (error) {
+      // Keep the proxy and timezone selection in sync if registration fails.
+      if (previous.levelOfControl === "controlled_by_this_extension") {
+        await browser.proxy.settings.set({ value: previous.value });
+      } else {
+        await browser.proxy.settings.clear({});
+      }
+      throw error;
+    }
+
     browser.browserAction.setPopup({ popup: null });
     return true;
   } catch (err) {
@@ -198,7 +287,11 @@ async function init() {
     return;
   }
 
-  const state = options.currentState || "none";
+  let state = options.currentState || "none";
+  if (!STATES.includes(state) || (state !== "none" && !options[state]?.host)) {
+    state = "none";
+    await browser.storage.local.set({ currentState: state });
+  }
   const ok = await applyState(state, options);
   if (ok) {
     updateButton(state, options);
@@ -232,14 +325,23 @@ async function handleThemeChange(theme) {
   await init();
 }
 
-browser.theme.onUpdated.addListener(({ theme }) => handleThemeChange(theme));
-browser.theme.getCurrent().then(theme => handleThemeChange(theme));
+// Serialize state changes: proxy and timezone registrations must not race.
+let stateQueue = Promise.resolve();
+function enqueueStateChange(task) {
+  stateQueue = stateQueue.then(task).catch(error => console.error("[Toggle Proxy]", error));
+  return stateQueue;
+}
+
+browser.theme.onUpdated.addListener(({ theme }) => enqueueStateChange(() => handleThemeChange(theme)));
+browser.theme.getCurrent().then(theme => enqueueStateChange(() => handleThemeChange(theme)));
 
 // --- Storage change -> re-apply ---
-browser.storage.onChanged.addListener(() => init());
+browser.storage.onChanged.addListener((changes, area) => {
+  if (area === "local") enqueueStateChange(() => init());
+});
 
 // --- Click handler ---
-browser.browserAction.onClicked.addListener(async () => {
+browser.browserAction.onClicked.addListener(() => enqueueStateChange(async () => {
   const options = await browser.storage.local.get();
   const current = options.currentState || "none";
   const next = nextState(current, options);
@@ -249,10 +351,10 @@ browser.browserAction.onClicked.addListener(async () => {
     await browser.storage.local.set({ currentState: next });
     updateButton(next, options);
     if (options.reload) {
-      browser.tabs.reload({ bypassCache: true });
+      await browser.tabs.reload({ bypassCache: true });
     }
   }
-});
+}));
 
 // --- Port messaging (error/bug popup pages) ---
 browser.runtime.onConnect.addListener(port => {
@@ -268,7 +370,7 @@ browser.runtime.onConnect.addListener(port => {
 
   port.onDisconnect.addListener(p => {
     if (p.name === "error") {
-      init();
+      enqueueStateChange(() => init());
     }
   });
 });

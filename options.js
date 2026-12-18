@@ -3,19 +3,38 @@
 const SLOTS = ["proxy1", "proxy2"];
 
 const FIELD_IDS = {
-  proxy1: { type: "p1-type", host: "p1-host", port: "p1-port", proxyDNS: "p1-proxydns" },
-  proxy2: { type: "p2-type", host: "p2-host", port: "p2-port", proxyDNS: "p2-proxydns" }
+  proxy1: { type: "p1-type", host: "p1-host", port: "p1-port", proxyDNS: "p1-proxydns", timezone: "p1-timezone" },
+  proxy2: { type: "p2-type", host: "p2-host", port: "p2-port", proxyDNS: "p2-proxydns", timezone: "p2-timezone" }
 };
 
 function el(id) {
   return document.getElementById(id);
 }
 
+// --- Timezone choices ---
+function populateTimezones(select, savedTimezone) {
+  const zones = [...new Set(["UTC", ...Intl.supportedValuesOf("timeZone")])];
+  // Retain a valid saved alias even if it is not in this browser's primary list.
+  if (savedTimezone && !zones.includes(savedTimezone)) {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: savedTimezone });
+      zones.push(savedTimezone);
+    } catch (error) {
+      console.warn("[Toggle Proxy] Invalid saved timezone", savedTimezone);
+    }
+  }
+  for (const zone of zones.sort()) {
+    select.add(new Option(zone, zone));
+  }
+  select.value = zones.includes(savedTimezone) ? savedTimezone : "";
+}
+
 // --- Load / read slot ---
 
 function loadSlot(slot, config) {
-  if (!config) return;
+  config = config || {};
   const f = FIELD_IDS[slot];
+  populateTimezones(el(f.timezone), config.timezone);
   el(f.type).value = config.type || "socks5";
   el(f.host).value = config.host || "";
   el(f.port).value = config.port || "";
@@ -29,7 +48,8 @@ function readSlot(slot) {
     type: el(f.type).value,
     host: el(f.host).value.trim(),
     port: parseInt(el(f.port).value, 10) || 0,
-    proxyDNS: el(f.proxyDNS).checked
+    proxyDNS: el(f.proxyDNS).checked,
+    timezone: el(f.timezone).value
   };
 }
 
@@ -85,6 +105,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       updateProxyDNSVisibility(slot);
       saveSlot(slot, true);
     });
+    el(FIELD_IDS[slot].timezone).addEventListener("change", () => saveSlot(slot, true));
   }
 
   el("passthrough").addEventListener("input", () => {

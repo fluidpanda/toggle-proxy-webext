@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Toggle Proxy WebExt",
-  "version": "0.0.2",
+  "version": "0.0.3",
 
   "description": "Three-state proxy toggle. Cycle with toolbar button or Alt+X.",
 
@@ -12,7 +12,7 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "toggle-proxy-webext@fluidpanda",
-      "strict_min_version": "91.1.0",
+      "strict_min_version": "128.0",
       "data_collection_permissions": {
         "required": ["none"]
       }
@@ -20,14 +20,14 @@
   },
 
   "background": {
-    "scripts": ["background.js"]
+    "scripts": ["timezone.js", "background.js"]
   },
 
   "options_ui": {
     "page": "options.html"
   },
 
-  "permissions": ["proxy", "storage"],
+  "permissions": ["proxy", "storage", "scripting", "*://*/*"],
 
   "browser_action": {
     "browser_style": true
