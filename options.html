@@ -1,94 +1,43 @@
-<!DOCTYPE html>
-<html>
+<!doctype html>
+<html lang="en">
 <head>
-    <meta charset="utf-8">
-    <link rel="stylesheet" href="chrome://global/skin/in-content/common.css">
-    <link rel="stylesheet" href="options.css">
+  <meta charset="utf-8">
+  <title>Toggle Proxy - Settings</title>
+  <link rel="stylesheet" href="chrome://global/skin/in-content/common.css">
+  <link rel="stylesheet" href="options.css">
 </head>
 <body>
-
-<div id="incognito-warning" hidden>
-    Incognito access disabled: <strong>Allow</strong> the extension to
-    <strong>Run in Private Windows</strong> (Details tab)
-</div>
-
-<div class="container">
-    <fieldset class="proxy-slot" data-slot="proxy1">
-        <legend>Proxy 1</legend>
-        <div class="field-row">
-            <label for="p1-type">Type</label>
-            <select id="p1-type">
-                <option value="socks5">SOCKS5</option>
-                <option value="socks4">SOCKS4</option>
-                <option value="http">HTTP</option>
-                <option value="https">HTTPS</option>
-            </select>
-        </div>
-        <div class="field-row">
-            <label for="p1-host">Host</label>
-            <input type="text" id="p1-host" placeholder="proxy.example.com" spellcheck="false">
-        </div>
-        <div class="field-row">
-            <label for="p1-port">Port</label>
-            <input type="number" id="p1-port" min="1" max="65535" placeholder="1080">
-        </div>
-        <div class="field-row checkbox-row socks-only">
-            <input type="checkbox" id="p1-proxydns">
-            <label for="p1-proxydns">Proxy DNS</label>
-        </div>
-        <div class="field-row">
-            <label for="p1-timezone">Timezone</label>
-            <select id="p1-timezone">
-                <option value="">System default</option>
-            </select>
-        </div>
-    </fieldset>
-
-    <fieldset class="proxy-slot" data-slot="proxy2">
-        <legend>Proxy 2</legend>
-        <div class="field-row">
-            <label for="p2-type">Type</label>
-            <select id="p2-type">
-                <option value="socks5">SOCKS5</option>
-                <option value="socks4">SOCKS4</option>
-                <option value="http">HTTP</option>
-                <option value="https">HTTPS</option>
-            </select>
-        </div>
-        <div class="field-row">
-            <label for="p2-host">Host</label>
-            <input type="text" id="p2-host" placeholder="proxy.example.com" spellcheck="false">
-        </div>
-        <div class="field-row">
-            <label for="p2-port">Port</label>
-            <input type="number" id="p2-port" min="1" max="65535" placeholder="1080">
-        </div>
-        <div class="field-row checkbox-row socks-only">
-            <input type="checkbox" id="p2-proxydns">
-            <label for="p2-proxydns">Proxy DNS</label>
-        </div>
-        <div class="field-row">
-            <label for="p2-timezone">Timezone</label>
-            <select id="p2-timezone">
-                <option value="">System default</option>
-            </select>
-        </div>
-    </fieldset>
-
-    <fieldset class="options-section">
-        <legend>Options</legend>
-        <div class="field-row checkbox-row">
-            <input type="checkbox" id="reload">
-            <label for="reload">Reload active tab on toggle</label>
-        </div>
-        <div class="field-row passthrough-row">
-            <label for="passthrough">No proxy for</label>
-            <textarea id="passthrough" rows="3" spellcheck="false"
-                      placeholder=".example.com, 192.168.1.0/24, localhost"></textarea>
-        </div>
-    </fieldset>
-</div>
-
-<script src="options.js"></script>
+  <header class="page-header">
+    <h1>Toggle Proxy</h1>
+    <label class="inline"><input type="checkbox" id="reload"> Reload active tab on profile change</label>
+  </header>
+  <p id="status" role="status" hidden></p>
+  <main class="layout">
+    <section>
+      <div class="section-header"><h2>Proxy profiles</h2><button id="add-profile" type="button">Add profile</button></div>
+      <div id="profile-list" class="panel"></div>
+      <form id="profile-form" class="panel editor" novalidate hidden>
+        <h3 id="editor-title">New profile</h3>
+        <div class="field"><label for="profile-name">Name</label><input id="profile-name" aria-describedby="profile-name-error" type="text" required autocomplete="off"><p id="profile-name-error" class="field-error" role="alert" hidden></p></div>
+        <div class="field"><label for="profile-type">Type</label><select id="profile-type" aria-describedby="profile-type-error">
+          <option value="direct">Direct connection</option><option value="socks5">SOCKS5</option><option value="socks4">SOCKS4</option>
+          <option value="http">HTTP</option><option value="https">HTTPS websites only</option>
+        </select><p id="profile-type-error" class="field-error" role="alert" hidden></p></div>
+        <div class="field" id="host-row"><label for="profile-host">Host</label><input id="profile-host" aria-describedby="profile-host-error" type="text" spellcheck="false" required placeholder="proxy.example.com"><p id="profile-host-error" class="field-error" role="alert" hidden></p></div>
+        <div class="field" id="port-row"><label for="profile-port">Port</label><input id="profile-port" aria-describedby="profile-port-error" type="number" min="1" max="65535" required><p id="profile-port-error" class="field-error" role="alert" hidden></p></div>
+        <div class="field checkbox-field" id="dns-row"><span></span><label class="inline"><input id="profile-dns" type="checkbox"> Proxy DNS</label></div>
+        <div class="field"><label for="profile-timezone">Timezone</label><select id="profile-timezone" aria-describedby="profile-timezone-error"><option value="">System default</option></select><p id="profile-timezone-error" class="field-error" role="alert" hidden></p></div>
+        <div class="textarea-field"><label for="profile-passthrough" id="passthrough-label">No proxy for</label><textarea id="profile-passthrough" rows="3" spellcheck="false" placeholder=".example.net, 192.168.1.0/24, &lt;local&gt;"></textarea></div>
+        <p id="profile-error" class="field-error" role="alert" hidden></p>
+        <div class="actions"><button id="cancel-edit" type="button">Cancel</button><button type="submit" class="primary">Save profile</button></div>
+      </form>
+    </section>
+    <section>
+      <h2>Container assignments</h2>
+      <div id="container-list"></div>
+    </section>
+  </main>
+  <script src="ui.js"></script>
+  <script src="options.js"></script>
 </body>
 </html>

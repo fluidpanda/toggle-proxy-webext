@@ -2,7 +2,7 @@
 
 // Run only in the isolated world. The page receives its effective timezone,
 // never the user's proxy exclusion list.
-function resolveDocumentTimezone(config, revision, publish = false) {
+function resolveDocumentTimezone(config, revision, publish = false, requestUrl = null) {
   function parseIp(host) {
     const literal = host.startsWith("[") && host.endsWith("]")
       ? host.slice(1, -1) : host;
@@ -66,7 +66,7 @@ function resolveDocumentTimezone(config, revision, publish = false) {
   function bypassesProxy(url) {
     const host = url.hostname.toLowerCase();
     if (!host) return true;
-    const port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
+    const port = Number(url.port || (["https:", "wss:"].includes(url.protocol) ? 443 : 80));
     const ip = parseIp(host);
 
     // Firefox bypasses loopback by default, regardless of the user list.
@@ -113,12 +113,16 @@ function resolveDocumentTimezone(config, revision, publish = false) {
     return null;
   }
 
-  const url = getDocumentUrl();
-  let timezone = config.timezone;
-  if (!url || (config.proxyType === "https" && url.protocol !== "https:") ||
-      bypassesProxy(url)) {
-    timezone = "";
+  let url;
+  if (requestUrl !== null) {
+    try { url = new URL(requestUrl); } catch (error) { url = null; }
+  } else {
+    url = getDocumentUrl();
   }
+  const bypass = !url || !["http:", "https:", "ws:", "wss:"].includes(url.protocol) ||
+    (config.proxyType === "https" && !["https:", "wss:"].includes(url.protocol)) ||
+    bypassesProxy(url);
+  const timezone = bypass ? "" : config.timezone;
 
   if (publish) {
     // Either world may execute first. An immediate response and a request
@@ -129,5 +133,5 @@ function resolveDocumentTimezone(config, revision, publish = false) {
     document.addEventListener(request, send, { once: true }, true);
     send();
   }
-  return { timezone, origin: globalThis.origin || location.origin || "" };
+  return { timezone, bypass, origin: requestUrl === null ? (globalThis.origin || location.origin || "") : "" };
 }

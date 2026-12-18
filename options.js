@@ -1,131 +1,268 @@
 "use strict";
 
-const SLOTS = ["proxy1", "proxy2"];
+let data;
+let editingId = null;
+let dirty = false;
+let rendering = false;
+let domainErrorId = 0;
+const profileFields = ["name", "type", "host", "port", "timezone"];
 
-const FIELD_IDS = {
-  proxy1: { type: "p1-type", host: "p1-host", port: "p1-port", proxyDNS: "p1-proxydns", timezone: "p1-timezone" },
-  proxy2: { type: "p2-type", host: "p2-host", port: "p2-port", proxyDNS: "p2-proxydns", timezone: "p2-timezone" }
-};
-
-function el(id) {
-  return document.getElementById(id);
+function setFieldError(input, output, message = "") {
+  output.textContent = message;
+  output.hidden = !message;
+  input.setAttribute("aria-invalid", String(Boolean(message)));
 }
 
-// --- Timezone choices ---
-function populateTimezones(select, savedTimezone) {
-  const zones = [...new Set(["UTC", ...Intl.supportedValuesOf("timeZone")])];
-  // Retain a valid saved alias even if it is not in this browser's primary list.
-  if (savedTimezone && !zones.includes(savedTimezone)) {
-    try {
-      new Intl.DateTimeFormat("en-US", { timeZone: savedTimezone });
-      zones.push(savedTimezone);
-    } catch (error) {
-      console.warn("[Toggle Proxy] Invalid saved timezone", savedTimezone);
-    }
-  }
-  for (const zone of zones.sort()) {
-    select.add(new Option(zone, zone));
-  }
-  select.value = zones.includes(savedTimezone) ? savedTimezone : "";
+function clearProfileError(field) {
+  setFieldError(byId("profile-" + field), byId("profile-" + field + "-error"));
 }
 
-// --- Load / read slot ---
-
-function loadSlot(slot, config) {
-  config = config || {};
-  const f = FIELD_IDS[slot];
-  populateTimezones(el(f.timezone), config.timezone);
-  el(f.type).value = config.type || "socks5";
-  el(f.host).value = config.host || "";
-  el(f.port).value = config.port || "";
-  el(f.proxyDNS).checked = config.proxyDNS !== false;
-  updateProxyDNSVisibility(slot);
+function clearProfileErrors() {
+  profileFields.forEach(clearProfileError);
+  byId("profile-error").hidden = true;
+  byId("profile-error").textContent = "";
 }
 
-function readSlot(slot) {
-  const f = FIELD_IDS[slot];
-  return {
-    type: el(f.type).value,
-    host: el(f.host).value.trim(),
-    port: parseInt(el(f.port).value, 10) || 0,
-    proxyDNS: el(f.proxyDNS).checked,
-    timezone: el(f.timezone).value
-  };
-}
-
-// --- Proxy DNS visibility ---
-function updateProxyDNSVisibility(slot) {
-  const f = FIELD_IDS[slot];
-  const type = el(f.type).value;
-  const isSocks = type === "socks4" || type === "socks5";
-  const fieldset = el(f.type).closest(".proxy-slot");
-  const socksRow = fieldset.querySelector(".socks-only");
-  socksRow.hidden = !isSocks;
-}
-
-// --- Save with debounce for text inputs ---
-const saveTimers = {};
-
-function saveSlot(slot, immediate) {
-  clearTimeout(saveTimers[slot]);
-  const doSave = () => {
-    const data = {};
-    data[slot] = readSlot(slot);
-    console.debug("[Toggle Proxy] Saving", slot, data[slot]);
-    browser.storage.local.set(data);
-  };
-
-  if (immediate) {
-    doSave();
+function showProfileError(error) {
+  if (profileFields.includes(error.field)) {
+    setFieldError(byId("profile-" + error.field), byId("profile-" + error.field + "-error"), error.message);
   } else {
-    saveTimers[slot] = setTimeout(doSave, 400);
+    byId("profile-error").textContent = error.message;
+    byId("profile-error").hidden = false;
   }
 }
 
-// --- Init ---
-document.addEventListener("DOMContentLoaded", async () => {
-  // Incognito check
-  const allowed = await browser.extension.isAllowedIncognitoAccess();
-  if (!allowed) {
-    el("incognito-warning").hidden = false;
-    document.querySelector(".container").classList.add("disabled");
-  }
+function showStatus(message = "") {
+  byId("status").hidden = !message;
+  byId("status").textContent = message;
+}
 
-  // Load saved options
-  const options = await browser.storage.local.get();
-  for (const slot of SLOTS) {
-    loadSlot(slot, options[slot]);
-  }
-  el("reload").checked = options.reload || false;
-  el("passthrough").value = options.passthrough || "";
+function timezoneOptions(saved = "") {
+  const select = byId("profile-timezone");
+  select.replaceChildren(new Option("System default", ""));
+  const zones = [...new Set(["UTC", ...Intl.supportedValuesOf("timeZone"), ...(saved ? [saved] : [])])].sort();
+  for (const zone of zones) select.add(new Option(zone, zone));
+  select.value = saved;
+}
 
-  // Type select -> update proxyDNS visibility + immediate save
-  for (const slot of SLOTS) {
-    el(FIELD_IDS[slot].type).addEventListener("change", () => {
-      updateProxyDNSVisibility(slot);
-      saveSlot(slot, true);
+function updateConnectionFields() {
+  const type = byId("profile-type").value;
+  const direct = type === "direct";
+  for (const field of ["host", "port"]) {
+    byId(field + "-row").hidden = direct;
+    byId("profile-" + field).disabled = direct;
+  }
+  const proxyDNS = ["socks4", "socks5"].includes(type);
+  byId("dns-row").hidden = !proxyDNS;
+  byId("profile-dns").disabled = !proxyDNS;
+  byId("passthrough-label").textContent = direct ? "No timezone override for" : "No proxy for";
+}
+
+function canDiscard() {
+  return !dirty || window.confirm("Discard unsaved profile changes?");
+}
+
+function openEditor(profile = null) {
+  if (!canDiscard()) return;
+  clearProfileErrors();
+  editingId = profile?.id || null;
+  byId("profile-form").hidden = false;
+  byId("editor-title").textContent = profile ? "Edit profile" : "New profile";
+  byId("profile-name").value = profile?.name || "";
+  byId("profile-type").value = profile?.type || "socks5";
+  byId("profile-host").value = profile?.host || "";
+  byId("profile-port").value = profile?.port || 1080;
+  byId("profile-dns").checked = profile?.proxyDNS !== false;
+  byId("profile-passthrough").value = profile?.passthrough || "";
+  timezoneOptions(profile?.timezone || "");
+  updateConnectionFields();
+  dirty = false;
+  renderProfiles();
+  byId("profile-name").focus();
+}
+
+function closeEditor() {
+  if (!canDiscard()) return;
+  clearProfileErrors();
+  editingId = null;
+  dirty = false;
+  byId("profile-form").hidden = true;
+  renderProfiles();
+}
+
+async function perform(action, payload, onError = error => showStatus(error.message)) {
+  try {
+    const result = await request(action, payload);
+    data = result;
+    showStatus(result.warning || "");
+    render();
+    return result;
+  } catch (error) {
+    onError(error);
+    return null;
+  }
+}
+
+function smallButton(label, title, action) {
+  const button = element("button", { type: "button", className: "icon-button", title, "aria-label": title }, label);
+  button.addEventListener("click", action);
+  return button;
+}
+
+function renderProfiles() {
+  const list = byId("profile-list");
+  list.replaceChildren();
+  const profiles = data.settings.profiles;
+  if (!profiles.length) {
+    list.append(element("p", { className: "empty" }, "No proxy profiles. Add a profile to get started."));
+  }
+  profiles.forEach((profile, index) => {
+    const row = element("div", { className: "profile-row" + (editingId === profile.id ? " selected" : "") });
+    const description = element("button", { type: "button", className: "profile-description" });
+    description.append(element("strong", {}, profile.name),
+      element("small", {}, profileSummary(profile)));
+    description.addEventListener("click", () => openEditor(profile));
+    const up = smallButton("↑", "Move up", () => perform("move-profile", { id: profile.id, direction: -1 }));
+    const down = smallButton("↓", "Move down", () => perform("move-profile", { id: profile.id, direction: 1 }));
+    up.disabled = index === 0;
+    down.disabled = index === profiles.length - 1;
+    const remove = smallButton("Delete", "Delete " + profile.name, async () => {
+      if (!window.confirm("Delete profile " + profile.name + "? Its assignments will use Direct connection.")) return;
+      if (editingId === profile.id) {
+        editingId = null; dirty = false; byId("profile-form").hidden = true;
+      }
+      await perform("delete-profile", { id: profile.id });
     });
-    el(FIELD_IDS[slot].timezone).addEventListener("change", () => saveSlot(slot, true));
+    row.append(description, up, down, remove);
+    list.append(row);
+  });
+}
+
+function domainRow(storeId, domain = "") {
+  const row = element("form", { className: "domain-row", novalidate: "" });
+  const errorId = "domain-error-" + (++domainErrorId);
+  const input = element("input", { type: "text", spellcheck: "false",
+    placeholder: "example.com, *.example.net", "aria-label": "Domains",
+    "aria-describedby": errorId, required: "" });
+  input.value = domain;
+  const save = element("button", { type: "submit", className: "icon-button" }, domain ? "Save" : "Add");
+  const errorMessage = element("p", { id: errorId, className: "field-error", role: "alert" });
+  errorMessage.hidden = true;
+  input.addEventListener("input", () => setFieldError(input, errorMessage));
+  row.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    const submitted = input.value;
+    setFieldError(input, errorMessage);
+    save.disabled = true;
+    try {
+      await perform("bind-domain", { storeId, domain: submitted, previous: domain || null }, error => {
+        if (input.value === submitted) setFieldError(input, errorMessage, error.message);
+      });
+    } finally {
+      save.disabled = false;
+    }
+  });
+  row.append(input, save);
+  if (domain) {
+    row.append(smallButton("Remove", "Remove " + domain, () => perform("remove-domain", { storeId, domain })));
   }
+  row.append(errorMessage);
+  return row;
+}
 
-  el("passthrough").addEventListener("input", () => {
-    clearTimeout(saveTimers.passthrough);
-    saveTimers.passthrough = setTimeout(() => {
-      browser.storage.local.set({ passthrough: el("passthrough").value });
-    }, 400);
-  });
+function renderContainers() {
+  const list = byId("container-list");
+  list.replaceChildren();
+  const contexts = [null, ...data.containers];
+  for (const container of contexts) {
+    const storeId = container?.cookieStoreId || "firefox-default";
+    const selected = container
+      ? data.settings.bindings.find(binding => binding.storeId === storeId)?.profileId
+      : data.settings.defaultProfileId;
+    const panel = element("div", { className: "panel" });
+    const heading = element("div", { className: "container-heading" });
+    const select = profileSelect(data.settings.profiles, selected);
+    select.setAttribute("aria-label", (container?.name || "No container") + " proxy profile");
+    select.addEventListener("change", async () => {
+      select.disabled = true;
+      if (!await perform("select-profile", { storeId, profileId: select.value || null })) {
+        select.value = selected || "";
+        select.disabled = false;
+      }
+    });
+    heading.append(containerLabel(container), select);
+    panel.append(heading);
+    if (container) {
+      panel.append(element("div", { className: "domain-heading" }, "Assigned domains"));
+      const domains = data.settings.domains.filter(rule => rule.storeId === storeId)
+        .map(rule => rule.domain).sort();
+      domains.forEach(domain => panel.append(domainRow(storeId, domain)));
+      panel.append(domainRow(storeId));
+    }
+    list.append(panel);
+  }
+  if (!data.containers.length) {
+    list.append(element("p", { className: "muted" }, "Create containers in Firefox to assign profiles and domains."));
+  }
+}
 
-  // All inputs -> auto-save
-  document.querySelectorAll(".proxy-slot input, .proxy-slot select").forEach(input => {
-    if (input.tagName === "SELECT") return; // already handled above
-    const slot = input.closest("[data-slot]").dataset.slot;
-    const isImmediate = input.type === "checkbox";
-    const event = isImmediate ? "change" : "input";
-    input.addEventListener(event, () => saveSlot(slot, isImmediate));
-  });
+function render() {
+  rendering = true;
+  byId("reload").checked = data.settings.reload;
+  renderProfiles();
+  renderContainers();
+  rendering = false;
+}
 
-  // Global options
-  el("reload").addEventListener("change", () => {
-    browser.storage.local.set({ reload: el("reload").checked });
-  });
+async function refresh() {
+  try {
+    data = await request("get-settings");
+    render();
+    showStatus(data.warning || "");
+  } catch (error) {
+    showStatus(error.message);
+  }
+}
+
+byId("add-profile").addEventListener("click", () => openEditor());
+byId("cancel-edit").addEventListener("click", closeEditor);
+byId("profile-type").addEventListener("change", () => {
+  updateConnectionFields();
+  clearProfileError("type");
+  clearProfileError("host");
+  clearProfileError("port");
 });
+for (const field of profileFields) {
+  byId("profile-" + field).addEventListener("input", () => clearProfileError(field));
+}
+byId("profile-form").addEventListener("input", () => {
+  if (!rendering) dirty = true;
+  byId("profile-error").hidden = true;
+  byId("profile-error").textContent = "";
+});
+byId("profile-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  clearProfileErrors();
+  const result = await perform("save-profile", {
+    profile: {
+      id: editingId, name: byId("profile-name").value, type: byId("profile-type").value,
+      host: byId("profile-host").value, port: Number(byId("profile-port").value),
+      proxyDNS: byId("profile-dns").checked, timezone: byId("profile-timezone").value,
+      passthrough: byId("profile-passthrough").value
+    }
+  }, showProfileError);
+  if (result) {
+    editingId = null; dirty = false;
+    byId("profile-form").hidden = true;
+    renderProfiles();
+  }
+});
+byId("reload").addEventListener("change", () => perform("set-reload", { value: byId("reload").checked }));
+browser.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.settingsV1) void refresh();
+});
+for (const name of ["onCreated", "onUpdated", "onRemoved"]) {
+  browser.contextualIdentities[name].addListener(() => setTimeout(refresh, 150));
+}
+refresh();

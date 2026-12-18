@@ -1,34 +1,68 @@
-# Toggle Proxy WebExt 0.0.4
+# Toggle Proxy WebExt 0.1.0
 
-Each proxy has a Timezone setting. Choose an IANA timezone from the browser's
-supported list (or UTC), or leave System default to disable the override.
+## Profiles and containers
 
-The selected proxy's timezone is applied to JavaScript in web documents when
-the proxy is selected, except for documents matched by No proxy for. The
-exclusion list is evaluated in the isolated world and is not passed to websites.
-Switching off restores the original Date and
-Intl.DateTimeFormat methods. The operating system clock, Unix timestamps and
-explicitly specified timezones are not changed. DST rules come from the browser.
+- Create any number of named proxy profiles in Settings. Each profile has its
+  own host, port, proxy type, DNS option, timezone and No proxy for list.
+  A named Direct connection profile needs no host or port and can override the
+  timezone without a proxy. Its exclusions suppress the timezone override.
+  The profile list and toolbar menu display the configured timezone.
+- The toolbar popup selects the connection for the current tab's context.
+  No container applies to normal tabs, and each container has an independent
+  profile or Direct connection without a profile. No profile is inherited.
+- The monitor icon indicates an assigned profile; the crossed icon indicates
+  no assigned profile. A domain excluded by the profile still uses the assigned
+  profile's toolbar icon, but its connection and timezone are not overridden.
+- Configure profile assignments and domain rules in Settings. Domain entries
+  accept a comma-separated list; every hostname is validated before any rule
+  is saved, and duplicate entries are merged. Input errors stay next to the
+  affected field and clear when its value is edited.
+  Create and manage
+  the containers themselves using Firefox's built-in container settings.
+- Right-click a website's tab and choose Always open in container to assign its
+  exact hostname and reopen it in the chosen container. Choose No container to
+  remove the exact hostname assignment and, if necessary, reopen the page in an
+  ordinary tab. Normal tabs have a profile but no assigned domain list. If the
+  hostname matches a wildcard assignment, edit or remove that wildcard in
+  Settings first to avoid changing other hosts unintentionally. Domain rules
+  also work when the source tab belongs to another container. An automatic move
+  preserves the previous non-empty tab and closes an empty source tab. An
+  explicit menu assignment moves the current page. Rule `example.com` matches
+  only that host; `*.example.com` matches subdomains. Exact rules take priority
+  over wildcards, and the most specific wildcard wins.
+- Non-GET navigations to a different assigned container are blocked rather than
+  replayed, since doing so could duplicate a form submission or change its
+  meaning. Private tabs are never moved into non-private containers. If private
+  browsing access is granted, private tabs share the No container profile.
 
-The extension requires Firefox 128 or later for MAIN-world content scripts.
-The scripting and website permissions are used only to apply the local timezone
-override. No external service, geolocation lookup or remote code is used.
+## Timezone and exclusions
 
-Limitations:
-- No proxy for follows the native Firefox domain, port, local-host and IP prefix
-  rules for ordinary valid entries. The extension assumes Firefox's default
-  loopback bypass preference. It does not inspect the actual route of individual
-  requests, resolve hostname addresses for IP exclusions, or read custom
-  about:config proxy preferences.
-- Each web document, including a frame, uses its own URL (or inherited origin
-  for non-network documents) to determine its timezone. Third-party frames
-  may have a different timezone if their proxy routing differs.
-- JavaScript workers, restricted browser pages and some early-created documents
-  are not covered. Pages can detect or interfere with the overrides.
-- Already-created Intl formatters and other cached timezone results may need a
-  page reload. Disabling or uninstalling the extension itself may also require
-  reloading affected pages.
-- ISO date-times without an explicit timezone are interpreted in the selected
-  zone. Implementation-specific date strings retain native parsing behavior.
+Select any browser-supported IANA timezone, or System default to disable the
+JavaScript timezone override. The same No proxy for matcher controls both the
+proxy routing and timezone for each document, including embedded frames.
+The exclusion list is not passed to page scripts. The operating system's clock,
+Unix timestamps and explicitly specified timezones are not changed. The browser
+supplies daylight saving rules.
 
-Existing proxy settings are compatible with this version.
+No proxy for supports hostnames, subdomains, optional ports, IP prefixes and
+`<local>`. Loopback destinations always bypass the proxy. IP exclusions are not
+resolved against the addresses of hostnames. HTTPS websites only retains the
+previous version's HTTPS-only routing through a standard HTTP proxy.
+
+## Compatibility and limitations
+
+Firefox 128 or later is required. Existing configured proxy slots, selected
+profile, exclusions and reload preference migrate to the new format; legacy
+storage keys are retained. Existing development-build settings are preserved,
+except that obsolete domain assignments to No container are removed. The extension
+requires permission to run in private windows to clear any previously controlled
+global proxy setting and to manage
+private connections. There is no remote service, code or data collection.
+
+Timezone overrides operate on web-page JavaScript, not workers or restricted
+browser pages. Some early-created documents, cached values or existing Intl
+formatters may require a reload. Pages can detect or interfere with the hooks.
+The extension blocks unexpected proxy routes when observable by webRequest,
+but Firefox's network fallback behavior and connections outside extension
+control mean this is not a network-level kill switch. Other proxy or container
+routing extensions may conflict.

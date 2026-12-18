@@ -1,436 +1,588 @@
 "use strict";
 
-const STATES = ["none", "proxy1", "proxy2"];
+let settings = emptySettings();
+let containers = [];
+let privateAccess = false;
+let warning = "";
+let startupError = "";
+let revision = Date.now();
+let timezoneScripts = [];
+let timezoneSignature = "";
+let mutationQueue = Promise.resolve();
+const committedUrls = new Map();
+const tabStores = new Map();
+const pendingMoves = new Set();
+const notices = new Map();
+const requestRoutes = new Map();
+const MENU_ROOT = "always-container";
+const NETWORK = { urls: ["<all_urls>"] };
+const WEB_NAVIGATION = { urls: ["http://*/*", "https://*/*"], types: ["main_frame"] };
 
-const DEFAULT_OPTIONS = {
-  currentState: "none",
-  proxy1: { type: "socks5", host: "", port: 1080, proxyDNS: true, timezone: "" },
-  proxy2: { type: "socks5", host: "", port: 1080, proxyDNS: true, timezone: "" },
-  reload: false,
-  passthrough: ""
-};
-
-// --- SVG path data (Font Awesome icons) ---
-const SVG = {
-  // fa-times-circle: circle with X
-  none: {
-    d: "M256 8C119 8 8 119 8 256s111 248 248 248 248-111 248-248S393 8 256 8zm121.6 313.1c4.7 4.7 4.7 12.3 0 17L338 377.6c-4.7 4.7-12.3 4.7-17 0L256 312l-65.1 65.6c-4.7 4.7-12.3 4.7-17 0L134.4 338c-4.7-4.7-4.7-12.3 0-17l65.6-65-65.6-65.1c-4.7-4.7-4.7-12.3 0-17l39.6-39.6c4.7-4.7 12.3-4.7 17 0l65 65.7 65.1-65.6c4.7-4.7 12.3-4.7 17 0l39.6 39.6c4.7 4.7 4.7 12.3 0 17L312 256l65.6 65.1z",
-    w: 512, h: 512
-  },
-  // fa-desktop: monitor with stand
-  manual: {
-    d: "M96 64h448v352h64V40c0-22.06-17.94-40-40-40H72C49.94 0 32 17.94 32 40v376h64V64zm528 384H480v-64H288v64H16c-8.84 0-16 7.16-16 16v32c0 8.84 7.16 16 16 16h608c8.84 0 16-7.16 16-16v-32c0-8.84-7.16-16-16-16z",
-    w: 640, h: 512
-  },
-  // fa-exclamation-triangle: warning
-  error: {
-    d: "M569.517 440.013C587.975 472.007 564.806 512 527.94 512H48.054c-36.937 0-59.999-40.055-41.577-71.987L246.423 23.985c18.467-32.009 64.72-31.951 83.154 0l239.94 416.028zM288 354c-25.405 0-46 20.595-46 46s20.595 46 46 46 46-20.595 46-46-20.595-46-46-46zm-43.673-165.346l7.418 136c.347 6.364 5.609 11.346 11.982 11.346h48.546c6.373 0 11.635-4.982 11.982-11.346l7.418-136c.375-6.874-5.098-12.654-11.982-12.654h-63.383c-6.884 0-12.356 5.78-11.981 12.654z",
-    w: 576, h: 512
-  }
-};
-
-// --- Icon rendering ---
-let iconColor = "black";
-
-function drawSvgPath(ctx, svg, x, y, maxW, maxH, color) {
-  const scale = Math.min(maxW / svg.w, maxH / svg.h);
-  const w = svg.w * scale;
-  const h = svg.h * scale;
-  ctx.save();
-  ctx.translate(x + (maxW - w) / 2, y + (maxH - h) / 2);
-  ctx.scale(scale, scale);
-  ctx.fillStyle = color;
-  ctx.fill(new Path2D(svg.d));
-  ctx.restore();
+function tellError(error) {
+  warning = error.message || String(error);
+  console.warn("[Toggle Proxy]", error);
 }
 
-function renderIcon(state, size) {
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext("2d");
-
-  if (state === "none") {
-    // Original proportions: 512x512 in 640x640 space (~80%, 10% padding)
-    const pad = size * 0.1;
-    const inner = size - pad * 2;
-    drawSvgPath(ctx, SVG.none, pad, pad, inner, inner, iconColor);
-  } else {
-    // Full-size monitor (640x512 fills width, vertically centered)
-    drawSvgPath(ctx, SVG.manual, 0, 0, size, size, iconColor);
-
-    // Number badge: bottom-right with transparent halo
-    const num = state === "proxy1" ? "1" : "2";
-    const badgeX = size * 0.77;
-    const badgeY = size * 0.77;
-    const haloR = size * 0.4;
-
-    // Punch a transparent hole so the number doesn't merge with the icon
-    ctx.save();
-    ctx.globalCompositeOperation = "destination-out";
-    ctx.beginPath();
-    ctx.arc(badgeX, badgeY, haloR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    // Draw the number on the cleared area
-    ctx.fillStyle = iconColor;
-    ctx.font = `normal ${Math.round(size * 0.55)}px monospace`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(num, badgeX, badgeY);
-  }
-
-  return ctx.getImageData(0, 0, size, size);
+function storeForTab(tab) {
+  return tab.cookieStoreId || (tab.incognito ? PRIVATE_STORE : DEFAULT_STORE);
 }
 
-function renderErrorIcon(color, size) {
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext("2d");
-  drawSvgPath(ctx, SVG.error, 0, 0, size, size, color);
-  return ctx.getImageData(0, 0, size, size);
-}
-
-function setIcon(renderFn) {
-  browser.browserAction.setIcon({
-    imageData: {
-      16: renderFn(16),
-      32: renderFn(32),
-      64: renderFn(64)
+async function storeForRequest(details) {
+  if (details.cookieStoreId) return details.cookieStoreId;
+  if (details.incognito) return PRIVATE_STORE;
+  if (details.tabId >= 0) {
+    if (tabStores.has(details.tabId)) return tabStores.get(details.tabId);
+    try {
+      const tab = await browser.tabs.get(details.tabId);
+      const store = storeForTab(tab);
+      tabStores.set(tab.id, store);
+      return store;
+    } catch (error) {
+      // A closed tab may have an outstanding request.
     }
-  });
-}
-
-// --- Proxy settings ---
-function buildProxyValue(config, passthrough) {
-  const hostPort = `${config.host}:${config.port}`;
-  const base = { proxyType: "manual", passthrough: passthrough || "" };
-
-  switch (config.type) {
-    case "http":
-      return { ...base, http: hostPort, httpProxyAll: true };
-    case "https":
-      return { ...base, ssl: hostPort };
-    case "socks4":
-      return { ...base, socks: hostPort, socksVersion: 4, proxyDNS: config.proxyDNS };
-    case "socks5":
-      return { ...base, socks: hostPort, socksVersion: 5, proxyDNS: config.proxyDNS };
-    default:
-      return { proxyType: "none" };
   }
+  return DEFAULT_STORE;
 }
 
-function formatTitle(state, options) {
-  if (state === "none") {
-    return "Proxy: off";
-  }
-  const label = state === "proxy1" ? "Proxy 1" : "Proxy 2";
-  const config = options[state];
-  if (!config || !config.host) {
-    return `${label}: not configured`;
-  }
-  const timezone = config.timezone ? ` (${config.timezone})` : "";
-  return `${label}: ${config.type}://${config.host}:${config.port}${timezone}`;
+function knownTargetStore(id) {
+  return id === DEFAULT_STORE || containers.some(container => container.cookieStoreId === id);
 }
 
-// --- Timezone settings ---
-let timezoneRegistrations = [];
-let activeTimezoneConfig = { timezone: "", passthrough: "", proxyType: "" };
-let timezoneRevision = Date.now();
-let timezoneWasEnabled = false;
-
-function getTimezone(state, options) {
-  const zone = state === "none" ? "" : options[state]?.timezone || "";
-  if (zone) new Intl.DateTimeFormat("en-US", { timeZone: zone });
-  return zone;
+function enqueue(task) {
+  const operation = mutationQueue.then(task);
+  // A rejected caller operation must not poison the queue or set a
+  // global warning. Each caller handles its own errors.
+  mutationQueue = operation.catch(() => {});
+  return operation;
 }
 
-function executeTimezone(tabId, timezone, revision, frameId, origin) {
-  const target = frameId === undefined ? { tabId, allFrames: true } : { tabId, frameIds: [frameId] };
-  return browser.scripting.executeScript({
-    target,
-    world: "MAIN",
-    injectImmediately: true,
-    func: installTimezone,
-    args: origin === undefined ? [timezone, revision] : [timezone, revision, null, origin]
-  });
-}
-
-async function updateTabTimezone(tabId, config, revision) {
+async function scanContainers() {
   try {
-    if (!config.timezone) {
-      await executeTimezone(tabId, "", revision);
-      return;
-    }
-
-    // Evaluate each frame separately in the isolated world. The MAIN-world
-    // script receives only the resulting timezone, not the exclusion rules.
-    const frames = await browser.scripting.executeScript({
-      target: { tabId, allFrames: true },
-      world: "ISOLATED",
-      injectImmediately: true,
-      func: resolveDocumentTimezone,
-      args: [config, revision]
-    });
-    if (revision !== timezoneRevision) return;
-    await Promise.allSettled(frames
-      .filter(frame => typeof frame.result?.timezone === "string")
-      .map(frame => executeTimezone(tabId, frame.result.timezone, revision, frame.frameId, frame.result.origin)));
+    containers = await browser.contextualIdentities.query({});
   } catch (error) {
-    // Firefox prohibits injection into restricted pages and some frames.
+    // Firefox permits users to disable containers in about:config.
+    containers = [];
   }
 }
 
-async function registerTimezoneScripts(config, revision) {
+async function updateIcon(tab) {
+  if (tab.id === undefined) return;
+  const storeId = storeForTab(tab);
+  tabStores.set(tab.id, storeId);
+  const profile = profileForStore(settings, storeId);
+  const context = containers.find(container => container.cookieStoreId === storeId);
+  let title = profile ? "Profile: " + profile.name : "Proxy: Direct connection";
+  if (context) title = context.name + " - " + title;
+  if (notices.has(tab.id)) title += "\n" + notices.get(tab.id);
+  if (warning || startupError) title += "\n" + (startupError || warning);
+  await Promise.allSettled([
+    setIcon(tab.id, profile ? "manual" : "none"),
+    browser.browserAction.setTitle({ tabId: tab.id, title })
+  ]);
+}
+
+async function refreshIcons() {
+  const tabs = await browser.tabs.query({});
+  await Promise.allSettled(tabs.map(updateIcon));
+}
+
+function rememberTab(tab) {
+  tabStores.set(tab.id, storeForTab(tab));
+  if (tab.url && !committedUrls.has(tab.id)) committedUrls.set(tab.id, tab.url);
+}
+
+// -- Timezone registrations, scoped to the same cookie stores as proxy routing. --
+
+function timezoneGroups(next) {
+  const stores = [DEFAULT_STORE, ...containers.map(container => container.cookieStoreId)];
+  if (privateAccess) stores.push(PRIVATE_STORE);
+  const groups = new Map();
+  for (const storeId of stores) {
+    const policy = profilePolicy(profileForStore(next, storeId));
+    if (!policy.timezone) continue;
+    const key = JSON.stringify(policy);
+    if (!groups.has(key)) groups.set(key, { policy, stores: [] });
+    groups.get(key).stores.push(storeId);
+  }
+  return [...groups.values()];
+}
+
+async function registerTimezonePair(policy, stores, newRevision, handles) {
   const common = {
     matches: ["*://*/*"],
+    cookieStoreId: stores,
     allFrames: true,
     matchOriginAsFallback: true,
     runAt: "document_start"
   };
-  const registrations = [];
-  try {
-    registrations.push(await browser.contentScripts.register({
-      ...common,
-      world: "MAIN",
-      js: [{
-        code: `(${installTimezone.toString()})(null, ${revision}, ${JSON.stringify(config.timezone)});`
-      }]
-    }));
-    registrations.push(await browser.contentScripts.register({
-      ...common,
-      world: "ISOLATED",
-      js: [{
-        code: `(${resolveDocumentTimezone.toString()})(${JSON.stringify(config)}, ${revision}, true);`
-      }]
-    }));
-    return registrations;
-  } catch (error) {
-    await Promise.allSettled(registrations.map(registration => registration.unregister()));
-    throw error;
-  }
+  handles.push(await browser.contentScripts.register({
+    ...common, world: "MAIN",
+    js: [{ code: `(${installTimezone.toString()})(null, ${newRevision}, ${JSON.stringify(policy.timezone)});` }]
+  }));
+  handles.push(await browser.contentScripts.register({
+    ...common, world: "ISOLATED",
+    js: [{ code: `(${resolveDocumentTimezone.toString()})(${JSON.stringify(policy)}, ${newRevision}, true);` }]
+  }));
 }
 
-function refreshTimezoneTabs(config, revision) {
-  browser.tabs.query({}).then(tabs => {
-    if (revision !== timezoneRevision) return;
-    for (const tab of tabs) {
-      if (tab.id !== undefined) updateTabTimezone(tab.id, config, revision);
+async function executeTimezone(tabId, timezone, newRevision, frameId, origin) {
+  return browser.scripting.executeScript({
+    target: frameId === undefined ? { tabId, allFrames: true } : { tabId, frameIds: [frameId] },
+    world: "MAIN",
+    injectImmediately: true,
+    func: installTimezone,
+    args: origin === undefined ? [timezone, newRevision] : [timezone, newRevision, null, origin]
+  });
+}
+
+async function refreshTabTimezone(tab, newRevision = revision) {
+  if (newRevision !== revision || tab.id === undefined) return;
+  const policy = profilePolicy(profileForStore(settings, storeForTab(tab)));
+  try {
+    if (!policy.timezone) {
+      await executeTimezone(tab.id, "", newRevision);
+      return;
     }
-  }).catch(error => console.warn("[Toggle Proxy] Unable to enumerate tabs", error));
+    const frames = await browser.scripting.executeScript({
+      target: { tabId: tab.id, allFrames: true },
+      world: "ISOLATED", injectImmediately: true,
+      func: resolveDocumentTimezone, args: [policy, newRevision]
+    });
+    if (revision !== newRevision) return;
+    await Promise.allSettled(frames
+      .filter(frame => typeof frame.result?.timezone === "string")
+      .map(frame => executeTimezone(tab.id, frame.result.timezone, newRevision, frame.frameId, frame.result.origin)));
+  } catch (error) {
+    // Firefox does not allow content scripts on privileged or restricted pages.
+  }
 }
 
-async function applyTimezone(timezone, passthrough, proxyType) {
-  const config = {
-    timezone,
-    passthrough: timezone ? passthrough || "" : "",
-    proxyType: timezone ? proxyType : ""
-  };
-  if (config.timezone === activeTimezoneConfig.timezone &&
-      config.passthrough === activeTimezoneConfig.passthrough &&
-      config.proxyType === activeTimezoneConfig.proxyType) return;
+async function refreshTimezones(newRevision = revision) {
+  const tabs = await browser.tabs.query({});
+  await Promise.allSettled(tabs.map(tab => refreshTabTimezone(tab, newRevision)));
+}
 
-  const revision = Math.max(Date.now(), timezoneRevision + 1);
-  const replacement = timezone ? await registerTimezoneScripts(config, revision) : [];
-
+async function prepareTimezone(next) {
+  const groups = timezoneGroups(next);
+  const signature = JSON.stringify(groups);
+  if (signature === timezoneSignature) return null;
+  const handles = [];
+  const newRevision = Math.max(Date.now(), revision + 1);
   try {
-    // Keep the old scripts in place until the new pair has registered.
-    for (const registration of timezoneRegistrations) await registration.unregister();
+    for (const group of groups) {
+      await registerTimezonePair(group.policy, group.stores, newRevision, handles);
+    }
+    return { handles, signature, newRevision };
   } catch (error) {
-    await Promise.allSettled(replacement.map(registration => registration.unregister()));
-    // A partial unregister can leave the old pair incomplete. Recreate it
-    // before rolling the proxy settings back.
-    await Promise.allSettled(timezoneRegistrations.map(registration => registration.unregister()));
-    const rollbackRevision = Math.max(Date.now(), revision + 1);
-    timezoneRegistrations = activeTimezoneConfig.timezone
-      ? await registerTimezoneScripts(activeTimezoneConfig, rollbackRevision) : [];
-    timezoneRevision = rollbackRevision;
-    refreshTimezoneTabs(activeTimezoneConfig, rollbackRevision);
+    await Promise.allSettled(handles.map(handle => handle.unregister()));
     throw error;
   }
-
-  timezoneRegistrations = replacement;
-  activeTimezoneConfig = config;
-  timezoneRevision = revision;
-  timezoneWasEnabled = timezoneWasEnabled || Boolean(timezone);
-
-  // The registration above covers new documents. Update open ones without reloading.
-  refreshTimezoneTabs(config, revision);
 }
 
-// Refresh restored or previously inaccessible documents when a tab finishes loading.
-browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (timezoneWasEnabled && changeInfo.status === "complete") {
-    updateTabTimezone(tabId, activeTimezoneConfig, timezoneRevision);
+async function finalizeTimezone(prepared) {
+  if (!prepared) return;
+  if (warning.startsWith("Timezone setup failed:")) warning = "";
+  const previous = timezoneScripts;
+  timezoneScripts = prepared.handles;
+  timezoneSignature = prepared.signature;
+  revision = prepared.newRevision;
+  const results = await Promise.allSettled(previous.map(handle => handle.unregister()));
+  if (results.some(result => result.status === "rejected")) {
+    tellError(new Error("A previous timezone registration could not be removed. Reload affected tabs or restart Firefox."));
+    // Retain failed handles so the next reconciliation can retry them.
+    results.forEach((result, index) => {
+      if (result.status === "rejected") timezoneScripts.push(previous[index]);
+    });
   }
+  void refreshTimezones().catch(tellError);
+}
+
+async function commit(next) {
+  const prepared = await prepareTimezone(next);
+  try {
+    await browser.storage.local.set({ [SETTINGS_KEY]: next });
+  } catch (error) {
+    if (prepared) await Promise.allSettled(prepared.handles.map(handle => handle.unregister()));
+    throw error;
+  }
+  settings = next;
+  await finalizeTimezone(prepared);
+  void refreshIcons().catch(tellError);
+}
+
+// -- Network routing. Explicitly exclude browser-defined fallback proxies. --
+
+async function handleProxyRequest(details) {
+  try {
+    await ready;
+    const storeId = await storeForRequest(details);
+    // A cross-container navigation will be cancelled below. Resolve it
+    // using the intended target profile even during the proxy lookup.
+    const target = details.type === "main_frame" && !details.incognito &&
+      storeId !== PRIVATE_STORE ? targetStoreForUrl(settings, details.url) : null;
+    const routeStore = target && knownTargetStore(target) ? target : storeId;
+    const proxy = proxyForUrl(settings, routeStore, details.url);
+    if (details.requestId !== undefined) {
+      if (requestRoutes.size >= 10000) requestRoutes.delete(requestRoutes.keys().next().value);
+      requestRoutes.set(details.requestId, proxy);
+    }
+    return proxy ? [proxy, null] : null;
+  } catch (error) {
+    tellError(error);
+    // The blocking webRequest handler below denies requests if startup fails.
+    return null;
+  }
+}
+
+function sameProxy(actual, expected) {
+  if (!actual || actual.type === "direct") return false;
+  const host = String(actual.host || "").replace(/^\[|\]$/g, "").toLowerCase();
+  return actual.type === expected.type && host === expected.host.toLowerCase() &&
+    Number(actual.port) === expected.port;
+}
+
+async function validateRequestRoute(details) {
+  try {
+    await ready;
+    const expected = requestRoutes.has(details.requestId)
+      ? requestRoutes.get(details.requestId)
+      : proxyForUrl(settings, await storeForRequest(details), details.url);
+    // Best-effort protection against Firefox's fallback to an unexpected proxy
+    // or a direct HTTP connection. This is not a network-level kill switch.
+    if (expected && !sameProxy(details.proxyInfo, expected)) {
+      if (details.tabId >= 0) notices.set(details.tabId, "A request was blocked because its proxy did not match the profile.");
+      return { cancel: true };
+    }
+    return {};
+  } catch (error) {
+    tellError(error);
+    return { cancel: true };
+  }
+}
+
+function forgetRequest(details) {
+  requestRoutes.delete(details.requestId);
+}
+
+// -- Domain routing. Only GET navigations can safely be reopened. --
+
+function isEmptyTab(url) {
+  return !url || ["about:blank", "about:newtab", "about:home"].includes(url);
+}
+
+async function openInContainer(tab, url, target, closeSource = false, previousUrl) {
+  const key = [tab.id, url, target].join("\n");
+  if (pendingMoves.has(key)) return;
+  pendingMoves.add(key);
+  try {
+    if (!knownTargetStore(target) || tab.incognito) throw new Error("The target container is unavailable.");
+    await browser.tabs.create({
+      url,
+      cookieStoreId: target,
+      windowId: tab.windowId,
+      index: tab.index + 1,
+      active: tab.active
+    });
+    const oldUrl = previousUrl || committedUrls.get(tab.id) || tab.url;
+    if (closeSource || isEmptyTab(oldUrl)) {
+      await browser.tabs.remove(tab.id).catch(() => {});
+    } else {
+      // Gecko normally leaves the existing document in place on cancellation.
+      // Restore it only if the aborted navigation actually replaced the URL.
+      setTimeout(async () => {
+        try {
+          const source = await browser.tabs.get(tab.id);
+          const oldTarget = targetStoreForUrl(settings, oldUrl);
+          if ((!oldTarget || oldTarget === storeForTab(source)) &&
+              (source.url === url || source.url?.startsWith("about:neterror")) &&
+              oldUrl !== url) {
+            await browser.tabs.update(tab.id, { url: oldUrl });
+          }
+        } catch (error) {
+          // The source tab may already have been closed.
+        }
+      }, 200);
+    }
+  } catch (error) {
+    tellError(error);
+    notices.set(tab.id, "Could not open the assigned container.");
+    void updateIcon(tab);
+  } finally {
+    pendingMoves.delete(key);
+  }
+}
+
+async function interceptNavigation(details) {
+  try {
+    await ready;
+    if (details.tabId < 0 || details.incognito) return {};
+    const target = targetStoreForUrl(settings, details.url);
+    if (!target || !knownTargetStore(target)) return {};
+    const sourceStore = await storeForRequest(details);
+    if (sourceStore === target || sourceStore === PRIVATE_STORE) return {};
+    const tab = await browser.tabs.get(details.tabId);
+    if (tab.incognito) return {};
+    if (details.method !== "GET") {
+      notices.set(tab.id, "A form submission was blocked because the destination belongs to another container. Open it there first.");
+      void updateIcon(tab);
+      return { cancel: true };
+    }
+    const previousUrl = committedUrls.get(tab.id) || tab.url;
+    // Do not wait for the replacement navigation inside a blocking listener.
+    setTimeout(() => void openInContainer(tab, details.url, target, false, previousUrl), 0);
+    return { cancel: true };
+  } catch (error) {
+    tellError(error);
+    return { cancel: true };
+  }
+}
+
+async function rebuildMenus() {
+  await browser.menus.removeAll();
+  browser.menus.create({ id: MENU_ROOT, title: "Always open in container", contexts: ["tab"] });
+  browser.menus.create({
+    id: "container:" + DEFAULT_STORE,
+    parentId: MENU_ROOT, title: "No container", contexts: ["tab"]
+  });
+  if (containers.length) {
+    browser.menus.create({ id: "container-separator", parentId: MENU_ROOT, type: "separator", contexts: ["tab"] });
+  }
+  for (const container of containers) {
+    const item = {
+      id: "container:" + container.cookieStoreId,
+      parentId: MENU_ROOT, title: container.name, contexts: ["tab"]
+    };
+    browser.menus.create(item);
+  }
+  await browser.menus.update(MENU_ROOT, { enabled: true });
+}
+
+browser.menus.onShown.addListener(async (info, tab) => {
+  if (!info.contexts.includes("tab")) return;
+  const webUrl = /^https?:\/\//i.test(tab?.url || "");
+  try {
+    await browser.menus.update(MENU_ROOT, { enabled: Boolean(webUrl && !tab.incognito) });
+    await browser.menus.refresh();
+  } catch (error) {}
 });
 
-async function applyState(state, options) {
-  let proxyValue;
-  if (state === "none") {
-    proxyValue = { proxyType: "none" };
-  } else {
-    const config = options[state];
-    if (!config || !config.host) {
-      return false;
+browser.menus.onClicked.addListener((info, tab) => {
+  if (typeof info.menuItemId !== "string" || !info.menuItemId.startsWith("container:")) return;
+  const target = info.menuItemId.slice("container:".length);
+  void enqueue(async () => {
+    await ready;
+    if (!tab || tab.incognito || !knownTargetStore(target)) return;
+    const url = new URL(tab.url);
+    if (!["http:", "https:"].includes(url.protocol)) return;
+    const next = structuredClone(settings);
+    if (target === DEFAULT_STORE) {
+      let changed;
+      try {
+        changed = unbindDomain(next, url.hostname);
+      } catch (error) {
+        notices.set(tab.id, error.message);
+        void updateIcon(tab);
+        return;
+      }
+      if (notices.delete(tab.id)) void updateIcon(tab);
+      if (changed) await commit(next);
+    } else {
+      bindDomain(next, target, url.hostname);
+      await commit(next);
     }
-    proxyValue = buildProxyValue(config, options.passthrough);
+    if (storeForTab(tab) !== target) await openInContainer(tab, tab.url, target, true);
+  }).catch(tellError);
+});
+
+// -- Popup and options API. All writes are serialized in the background. --
+
+function snapshot(tab) {
+  const storeId = tab ? storeForTab(tab) : DEFAULT_STORE;
+  return {
+    settings: structuredClone(settings),
+    containers: structuredClone(containers),
+    storeId,
+    profileId: profileForStore(settings, storeId)?.id || null,
+    privateAccess,
+    warning: startupError || (tab && notices.get(tab.id)) || warning
+  };
+}
+
+async function mutate(message) {
+  const next = structuredClone(settings);
+  switch (message.action) {
+    case "save-profile": {
+      const profile = normalizeProfile(message.profile);
+      const index = next.profiles.findIndex(value => value.id === profile.id);
+      if (index >= 0) next.profiles[index] = profile;
+      else next.profiles.push(profile);
+      await commit(next);
+      return { id: profile.id };
+    }
+    case "delete-profile":
+      deleteProfile(next, message.id);
+      break;
+    case "move-profile": {
+      const index = next.profiles.findIndex(profile => profile.id === message.id);
+      const target = index + (message.direction === -1 ? -1 : 1);
+      if (index >= 0 && target >= 0 && target < next.profiles.length) {
+        const [profile] = next.profiles.splice(index, 1);
+        next.profiles.splice(target, 0, profile);
+      }
+      break;
+    }
+    case "select-profile": {
+      let store = message.storeId;
+      if (message.tabId !== undefined) {
+        const tab = await browser.tabs.get(message.tabId);
+        store = storeForTab(tab);
+      }
+      if (!isDefaultStore(store) && !knownTargetStore(store)) throw new Error("The container no longer exists.");
+      if (message.profileId) {
+        const profile = next.profiles.find(item => item.id === message.profileId);
+        if (!profile) throw new Error("The proxy profile no longer exists.");
+        normalizeProfile(profile);
+      }
+      assignProfile(next, store, message.profileId);
+      if (message.tabId !== undefined) notices.delete(message.tabId);
+      break;
+    }
+    case "bind-domain":
+      if (isDefaultStore(message.storeId)) throw new Error("Choose a Firefox container.");
+      if (!knownTargetStore(message.storeId)) throw new Error("The container no longer exists.");
+      bindDomains(next, message.storeId, message.domain, message.previous);
+      break;
+    case "remove-domain":
+      next.domains = next.domains.filter(rule => rule.storeId !== message.storeId || rule.domain !== message.domain);
+      break;
+    case "set-reload":
+      next.reload = Boolean(message.value);
+      break;
+    default:
+      throw new Error("Unknown request.");
   }
+  await commit(next);
+  if (message.action === "select-profile" && next.reload && message.tabId !== undefined) {
+    await browser.tabs.reload(message.tabId, { bypassCache: true }).catch(tellError);
+  }
+  return {};
+}
 
+browser.runtime.onMessage.addListener((message, sender) => {
+  // Only the extension's own pages may read or change private configuration.
+  if (!sender.url?.startsWith(browser.runtime.getURL("")) || !message?.action) return undefined;
+  if (message.action === "get-settings") {
+    return ready.then(async () => {
+      const tab = message.tabId === undefined ? null : await browser.tabs.get(message.tabId);
+      return { ok: true, ...snapshot(tab) };
+    }).catch(error => ({ ok: false, error: error.message }));
+  }
+  return enqueue(async () => {
+    await ready;
+    const result = await mutate(message);
+    return { ok: true, ...result, ...snapshot() };
+  }).catch(error => ({ ok: false, error: error.message, field: error.field || null }));
+});
+
+// -- Lifecycle --
+
+async function initialize() {
   try {
-    const timezone = getTimezone(state, options);
-    const previous = await browser.proxy.settings.get({});
-    const applied = await browser.proxy.settings.set({ value: proxyValue });
-    if (applied === false) throw new Error("Firefox did not apply the proxy settings");
+    const stored = await browser.storage.local.get();
+    settings = migrateSettings(stored);
+    privateAccess = await browser.extension.isAllowedIncognitoAccess();
+    await scanContainers();
 
-    try {
-      await applyTimezone(timezone, proxyValue.passthrough, options[state]?.type);
-    } catch (error) {
-      // Keep the proxy and timezone selection in sync if registration fails.
+    // Remove the previous version's global manual proxy. Per-request rules now
+    // replace it, and null means explicitly direct rather than a fallback.
+    if (privateAccess) {
+      const previous = await browser.proxy.settings.get({});
       if (previous.levelOfControl === "controlled_by_this_extension") {
-        await browser.proxy.settings.set({ value: previous.value });
-      } else {
         await browser.proxy.settings.clear({});
       }
-      throw error;
+    } else if (stored.currentState && stored.currentState !== "none") {
+      warning = "Allow the extension in private windows to clear the previous version's global proxy and manage private connections.";
     }
 
-    browser.browserAction.setPopup({ popup: null });
-    return true;
-  } catch (err) {
-    console.error("[Toggle Proxy]", err);
-    setIcon(size => renderErrorIcon("FireBrick", size));
-    browser.browserAction.setTitle({
-      title: "Toggle Proxy failed, click for details"
-    });
-    browser.browserAction.setPopup({
-      popup: `error.html?data=${btoa(err.message)}`
-    });
-    return false;
+    const tabs = await browser.tabs.query({});
+    tabs.forEach(rememberTab);
+    try {
+      await commit(settings);
+    } catch (error) {
+      // Preserve the settings page and proxy routing if script registration fails.
+      // The next successful configuration change retries timezone registration.
+      await browser.storage.local.set({ [SETTINGS_KEY]: settings });
+      tellError(new Error("Timezone setup failed: " + error.message));
+    }
+    await rebuildMenus().catch(tellError);
+    try {
+      const theme = await browser.theme.getCurrent();
+      iconColor = theme.colors?.icons || (matchMedia("(prefers-color-scheme: dark)").matches ? "white" : "black");
+    } catch (error) {
+      tellError(error);
+    }
+    await refreshIcons();
+  } catch (error) {
+    startupError = error.message || String(error);
+    tellError(error);
+    throw error;
   }
 }
 
-function updateButton(state, options) {
-  setIcon(size => renderIcon(state, size));
-  browser.browserAction.setTitle({ title: formatTitle(state, options) });
-}
+const ready = initialize();
+ready.catch(() => {});
 
-// --- State cycling ---
-function nextState(current, options) {
-  const idx = STATES.indexOf(current);
-  for (let i = 1; i <= STATES.length; i++) {
-    const candidate = STATES[(idx + i) % STATES.length];
-    if (candidate === "none") return candidate;
-    if (options[candidate] && options[candidate].host) return candidate;
+browser.proxy.onRequest.addListener(handleProxyRequest, NETWORK);
+browser.proxy.onError.addListener(error => tellError(error));
+browser.webRequest.onBeforeRequest.addListener(interceptNavigation, WEB_NAVIGATION, ["blocking"]);
+browser.webRequest.onBeforeSendHeaders.addListener(validateRequestRoute, NETWORK, ["blocking"]);
+browser.webRequest.onCompleted.addListener(forgetRequest, NETWORK);
+browser.webRequest.onErrorOccurred.addListener(forgetRequest, NETWORK);
+
+browser.tabs.onCreated.addListener(tab => {
+  if (!committedUrls.has(tab.id)) committedUrls.set(tab.id, "about:blank");
+  rememberTab(tab);
+  void ready.then(() => updateIcon(tab)).catch(() => {});
+});
+browser.tabs.onActivated.addListener(({tabId}) => {
+  void ready.then(() => browser.tabs.get(tabId)).then(updateIcon).catch(() => {});
+});
+browser.tabs.onUpdated.addListener((tabId, change, tab) => {
+  rememberTab(tab);
+  if (change.status === "complete") {
+    void ready.then(() => refreshTabTimezone(tab)).catch(() => {});
+    void ready.then(() => updateIcon(tab)).catch(() => {});
   }
-  return "none";
-}
-
-// --- Init ---
-async function init() {
-  const options = await browser.storage.local.get();
-
-  if (!Object.keys(options).length) {
-    console.debug("[Toggle Proxy] First run, saving defaults");
-    await browser.storage.local.set(DEFAULT_OPTIONS);
-    updateButton("none", DEFAULT_OPTIONS);
-    return;
+});
+browser.tabs.onRemoved.addListener(tabId => {
+  committedUrls.delete(tabId);
+  tabStores.delete(tabId);
+  notices.delete(tabId);
+});
+browser.webNavigation.onCommitted.addListener(details => {
+  if (details.frameId === 0) {
+    committedUrls.set(details.tabId, details.url);
+    notices.delete(details.tabId);
   }
-
-  if (typeof options.proxy1 === "string") {
-    console.debug("[Toggle Proxy] Migrating from old format");
-    await browser.storage.local.clear();
-    await browser.storage.local.set(DEFAULT_OPTIONS);
-    updateButton("none", DEFAULT_OPTIONS);
-    return;
-  }
-
-  let state = options.currentState || "none";
-  if (!STATES.includes(state) || (state !== "none" && !options[state]?.host)) {
-    state = "none";
-    await browser.storage.local.set({ currentState: state });
-  }
-  const ok = await applyState(state, options);
-  if (ok) {
-    updateButton(state, options);
-  }
-}
-
-// --- Theme handling ---
-function updateIconColor(theme) {
-  if (theme.colors && theme.colors.icons) {
-    iconColor = theme.colors.icons;
-  } else {
-    iconColor = matchMedia("(prefers-color-scheme: dark)").matches
-      ? "white"
-      : "black";
-  }
-}
-
-async function handleThemeChange(theme) {
-  updateIconColor(theme);
-
-  const allowed = await browser.extension.isAllowedIncognitoAccess();
-  if (!allowed) {
-    setIcon(size => renderErrorIcon("Gold", size));
-    browser.browserAction.setTitle({
-      title: "Allow extension to run in private windows"
-    });
-    browser.browserAction.setPopup({ popup: "1526299.html" });
-    return;
-  }
-
-  await init();
-}
-
-// Serialize state changes: proxy and timezone registrations must not race.
-let stateQueue = Promise.resolve();
-function enqueueStateChange(task) {
-  stateQueue = stateQueue.then(task).catch(error => console.error("[Toggle Proxy]", error));
-  return stateQueue;
-}
-
-browser.theme.onUpdated.addListener(({ theme }) => enqueueStateChange(() => handleThemeChange(theme)));
-browser.theme.getCurrent().then(theme => enqueueStateChange(() => handleThemeChange(theme)));
-
-// --- Storage change -> re-apply ---
-browser.storage.onChanged.addListener((changes, area) => {
-  if (area === "local") enqueueStateChange(() => init());
+});
+browser.theme.onUpdated.addListener(({theme}) => {
+  iconColor = theme.colors?.icons || (matchMedia("(prefers-color-scheme: dark)").matches ? "white" : "black");
+  void refreshIcons().catch(tellError);
 });
 
-// --- Click handler ---
-browser.browserAction.onClicked.addListener(() => enqueueStateChange(async () => {
-  const options = await browser.storage.local.get();
-  const current = options.currentState || "none";
-  const next = nextState(current, options);
-
-  const ok = await applyState(next, options);
-  if (ok) {
-    await browser.storage.local.set({ currentState: next });
-    updateButton(next, options);
-    if (options.reload) {
-      await browser.tabs.reload({ bypassCache: true });
+function onContainerChange(removedId) {
+  void enqueue(async () => {
+    await ready;
+    await scanContainers();
+    const next = structuredClone(settings);
+    if (removedId) {
+      next.bindings = next.bindings.filter(binding => binding.storeId !== removedId);
+      next.domains = next.domains.filter(rule => rule.storeId !== removedId);
     }
-  }
-}));
-
-// --- Port messaging (error/bug popup pages) ---
-browser.runtime.onConnect.addListener(port => {
-  port.onMessage.addListener(msg => {
-    if (msg.id === "bug") {
-      browser.tabs.create({
-        url: "https://bugzilla.mozilla.org/show_bug.cgi?id=1526299"
-      });
-    } else if (msg.id === "options") {
-      browser.runtime.openOptionsPage();
-    }
-  });
-
-  port.onDisconnect.addListener(p => {
-    if (p.name === "error") {
-      enqueueStateChange(() => init());
-    }
-  });
-});
+    await commit(next);
+    await rebuildMenus();
+  }).catch(tellError);
+}
+browser.contextualIdentities.onCreated.addListener(() => onContainerChange());
+browser.contextualIdentities.onUpdated.addListener(() => onContainerChange());
+browser.contextualIdentities.onRemoved.addListener(({contextualIdentity}) => onContainerChange(contextualIdentity.cookieStoreId));

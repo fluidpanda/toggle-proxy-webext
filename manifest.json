@@ -1,43 +1,30 @@
 {
   "manifest_version": 2,
   "name": "Toggle Proxy WebExt",
-  "version": "0.0.4",
-
-  "description": "Three-state proxy toggle. Cycle with toolbar button or Alt+X.",
-
-  "developer": {
-    "name": "fluidpanda"
-  },
-
+  "version": "0.1.0",
+  "description": "Proxy profiles, timezones and domain assignments for Firefox containers.",
+  "developer": { "name": "fluidpanda" },
   "browser_specific_settings": {
     "gecko": {
       "id": "toggle-proxy-webext@fluidpanda",
       "strict_min_version": "128.0",
-      "data_collection_permissions": {
-        "required": ["none"]
-      }
+      "data_collection_permissions": { "required": ["none"] }
     }
   },
-
   "background": {
-    "scripts": ["timezone.js", "proxy-exclusions.js", "background.js"]
+    "scripts": ["timezone.js", "proxy-exclusions.js", "state.js", "icons.js", "background.js"]
   },
-
-  "options_ui": {
-    "page": "options.html"
-  },
-
-  "permissions": ["proxy", "storage", "scripting", "*://*/*"],
-
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "permissions": [
+    "proxy", "storage", "scripting", "cookies", "contextualIdentities",
+    "menus", "tabs", "webRequest", "webRequestBlocking", "webNavigation", "<all_urls>"
+  ],
   "browser_action": {
-    "browser_style": true
+    "browser_style": true,
+    "default_popup": "popup.html",
+    "default_title": "Toggle Proxy"
   },
-
   "commands": {
-    "_execute_browser_action": {
-      "suggested_key": {
-        "default": "Alt+X"
-      }
-    }
+    "_execute_browser_action": { "suggested_key": { "default": "Alt+X" } }
   }
 }
