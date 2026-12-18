@@ -1,7 +1,24 @@
 "use strict";
 
 // This function is also executed in the page world, so it must be self-contained.
-function installTimezone(timezone, revision) {
+function installTimezone(timezone, revision, selectedTimezone, expectedOrigin) {
+  // A frame may have navigated since the background evaluated its URL.
+  if (expectedOrigin !== undefined &&
+      expectedOrigin !== (globalThis.origin || location.origin || "")) return;
+  if (timezone === null) {
+    // A companion isolated-world script evaluates the exclusion list.
+    // Accept only this registration's selected zone or the system default.
+    const request = "toggle-proxy-webext:timezone-request:" + revision;
+    const response = "toggle-proxy-webext:timezone-response:" + revision;
+    const receive = event => {
+      if (event.detail !== "" && event.detail !== selectedTimezone) return;
+      document.removeEventListener(response, receive);
+      installTimezone(event.detail, revision);
+    };
+    document.addEventListener(response, receive);
+    document.dispatchEvent(new Event(request));
+    return;
+  }
   const key = Symbol.for("toggle-proxy-webext.timezone");
   const existing = globalThis[key];
   if (typeof existing === "function") {

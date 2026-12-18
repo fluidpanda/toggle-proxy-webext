@@ -136,8 +136,8 @@ function formatTitle(state, options) {
 }
 
 // --- Timezone settings ---
-let timezoneRegistration = null;
-let activeTimezone = "";
+let timezoneRegistrations = [];
+let activeTimezoneConfig = { timezone: "", passthrough: "", proxyType: "" };
 let timezoneRevision = Date.now();
 let timezoneWasEnabled = false;
 
@@ -147,63 +147,123 @@ function getTimezone(state, options) {
   return zone;
 }
 
-function updateTabTimezone(tabId, timezone, revision) {
+function executeTimezone(tabId, timezone, revision, frameId, origin) {
+  const target = frameId === undefined ? { tabId, allFrames: true } : { tabId, frameIds: [frameId] };
   return browser.scripting.executeScript({
-    target: { tabId, allFrames: true },
+    target,
     world: "MAIN",
     injectImmediately: true,
     func: installTimezone,
-    args: [timezone, revision]
-  }).catch(() => {
-    // Firefox prohibits injection into restricted pages and some frames.
+    args: origin === undefined ? [timezone, revision] : [timezone, revision, null, origin]
   });
 }
 
-async function applyTimezone(timezone) {
-  if (timezone === activeTimezone) return;
+async function updateTabTimezone(tabId, config, revision) {
+  try {
+    if (!config.timezone) {
+      await executeTimezone(tabId, "", revision);
+      return;
+    }
 
-  const revision = Math.max(Date.now(), timezoneRevision + 1);
-  let replacement = null;
-  if (timezone) {
-    // Register the exact same self-contained code used for existing tabs.
-    // The timezone is validated above and serialized as data, not executable code.
-    replacement = await browser.contentScripts.register({
-      matches: ["*://*/*"],
-      allFrames: true,
-      matchOriginAsFallback: true,
-      runAt: "document_start",
+    // Evaluate each frame separately in the isolated world. The MAIN-world
+    // script receives only the resulting timezone, not the exclusion rules.
+    const frames = await browser.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      world: "ISOLATED",
+      injectImmediately: true,
+      func: resolveDocumentTimezone,
+      args: [config, revision]
+    });
+    if (revision !== timezoneRevision) return;
+    await Promise.allSettled(frames
+      .filter(frame => typeof frame.result?.timezone === "string")
+      .map(frame => executeTimezone(tabId, frame.result.timezone, revision, frame.frameId, frame.result.origin)));
+  } catch (error) {
+    // Firefox prohibits injection into restricted pages and some frames.
+  }
+}
+
+async function registerTimezoneScripts(config, revision) {
+  const common = {
+    matches: ["*://*/*"],
+    allFrames: true,
+    matchOriginAsFallback: true,
+    runAt: "document_start"
+  };
+  const registrations = [];
+  try {
+    registrations.push(await browser.contentScripts.register({
+      ...common,
       world: "MAIN",
       js: [{
-        code: `(${installTimezone.toString()})(${JSON.stringify(timezone)}, ${revision});`
+        code: `(${installTimezone.toString()})(null, ${revision}, ${JSON.stringify(config.timezone)});`
       }]
-    });
+    }));
+    registrations.push(await browser.contentScripts.register({
+      ...common,
+      world: "ISOLATED",
+      js: [{
+        code: `(${resolveDocumentTimezone.toString()})(${JSON.stringify(config)}, ${revision}, true);`
+      }]
+    }));
+    return registrations;
+  } catch (error) {
+    await Promise.allSettled(registrations.map(registration => registration.unregister()));
+    throw error;
   }
+}
+
+function refreshTimezoneTabs(config, revision) {
+  browser.tabs.query({}).then(tabs => {
+    if (revision !== timezoneRevision) return;
+    for (const tab of tabs) {
+      if (tab.id !== undefined) updateTabTimezone(tab.id, config, revision);
+    }
+  }).catch(error => console.warn("[Toggle Proxy] Unable to enumerate tabs", error));
+}
+
+async function applyTimezone(timezone, passthrough, proxyType) {
+  const config = {
+    timezone,
+    passthrough: timezone ? passthrough || "" : "",
+    proxyType: timezone ? proxyType : ""
+  };
+  if (config.timezone === activeTimezoneConfig.timezone &&
+      config.passthrough === activeTimezoneConfig.passthrough &&
+      config.proxyType === activeTimezoneConfig.proxyType) return;
+
+  const revision = Math.max(Date.now(), timezoneRevision + 1);
+  const replacement = timezone ? await registerTimezoneScripts(config, revision) : [];
 
   try {
-    if (timezoneRegistration) await timezoneRegistration.unregister();
+    // Keep the old scripts in place until the new pair has registered.
+    for (const registration of timezoneRegistrations) await registration.unregister();
   } catch (error) {
-    if (replacement) await replacement.unregister();
+    await Promise.allSettled(replacement.map(registration => registration.unregister()));
+    // A partial unregister can leave the old pair incomplete. Recreate it
+    // before rolling the proxy settings back.
+    await Promise.allSettled(timezoneRegistrations.map(registration => registration.unregister()));
+    const rollbackRevision = Math.max(Date.now(), revision + 1);
+    timezoneRegistrations = activeTimezoneConfig.timezone
+      ? await registerTimezoneScripts(activeTimezoneConfig, rollbackRevision) : [];
+    timezoneRevision = rollbackRevision;
+    refreshTimezoneTabs(activeTimezoneConfig, rollbackRevision);
     throw error;
   }
 
-  timezoneRegistration = replacement;
-  activeTimezone = timezone;
+  timezoneRegistrations = replacement;
+  activeTimezoneConfig = config;
   timezoneRevision = revision;
   timezoneWasEnabled = timezoneWasEnabled || Boolean(timezone);
 
   // The registration above covers new documents. Update open ones without reloading.
-  browser.tabs.query({}).then(tabs => {
-    if (revision !== timezoneRevision) return;
-    for (const tab of tabs) {
-      if (tab.id !== undefined) updateTabTimezone(tab.id, timezone, revision);
-    }
-  }).catch(error => console.warn("[Toggle Proxy] Unable to enumerate tabs", error));
+  refreshTimezoneTabs(config, revision);
 }
 
 // Refresh restored or previously inaccessible documents when a tab finishes loading.
 browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (timezoneWasEnabled && changeInfo.status === "complete") {
-    updateTabTimezone(tabId, activeTimezone, timezoneRevision);
+    updateTabTimezone(tabId, activeTimezoneConfig, timezoneRevision);
   }
 });
 
@@ -226,7 +286,7 @@ async function applyState(state, options) {
     if (applied === false) throw new Error("Firefox did not apply the proxy settings");
 
     try {
-      await applyTimezone(timezone);
+      await applyTimezone(timezone, proxyValue.passthrough, options[state]?.type);
     } catch (error) {
       // Keep the proxy and timezone selection in sync if registration fails.
       if (previous.levelOfControl === "controlled_by_this_extension") {

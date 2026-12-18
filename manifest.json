@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Toggle Proxy WebExt",
-  "version": "0.0.3",
+  "version": "0.0.4",
 
   "description": "Three-state proxy toggle. Cycle with toolbar button or Alt+X.",
 
@@ -20,7 +20,7 @@
   },
 
   "background": {
-    "scripts": ["timezone.js", "background.js"]
+    "scripts": ["timezone.js", "proxy-exclusions.js", "background.js"]
   },
 
   "options_ui": {
