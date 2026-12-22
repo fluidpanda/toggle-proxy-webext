@@ -1,4 +1,4 @@
-# Toggle Proxy WebExt 0.1.0
+# Toggle Proxy WebExt 0.1.2
 
 ## Profiles and containers
 
@@ -66,3 +66,7 @@ The extension blocks unexpected proxy routes when observable by webRequest,
 but Firefox's network fallback behavior and connections outside extension
 control mean this is not a network-level kill switch. Other proxy or container
 routing extensions may conflict.
+
+Reported background warnings include the failing operation, the original error
+stack (if supplied by Firefox) and the extension reporting stack in the add-on
+console. No persistent log is created.

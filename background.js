@@ -18,9 +18,14 @@ const MENU_ROOT = "always-container";
 const NETWORK = { urls: ["<all_urls>"] };
 const WEB_NAVIGATION = { urls: ["http://*/*", "https://*/*"], types: ["main_frame"] };
 
-function tellError(error) {
-  warning = error.message || String(error);
-  console.warn("[Toggle Proxy]", error);
+function tellError(error, operation, message = error?.message || String(error)) {
+  warning = message;
+  const errorStack = error?.stack || "(not supplied)";
+  const reportingStack = new Error().stack || "(not available)";
+  console.warn(
+    `[Toggle Proxy] ${operation}: ${message}\nOriginal stack:\n${errorStack}\nReporting stack:\n${reportingStack}`,
+    error
+  );
 }
 
 function storeForTab(tab) {
@@ -188,13 +193,13 @@ async function finalizeTimezone(prepared) {
   revision = prepared.newRevision;
   const results = await Promise.allSettled(previous.map(handle => handle.unregister()));
   if (results.some(result => result.status === "rejected")) {
-    tellError(new Error("A previous timezone registration could not be removed. Reload affected tabs or restart Firefox."));
+    tellError(new Error("A previous timezone registration could not be removed. Reload affected tabs or restart Firefox."), "finalizeTimezone");
     // Retain failed handles so the next reconciliation can retry them.
     results.forEach((result, index) => {
       if (result.status === "rejected") timezoneScripts.push(previous[index]);
     });
   }
-  void refreshTimezones().catch(tellError);
+  void refreshTimezones().catch(error => tellError(error, "refreshTimezones"));
 }
 
 async function commit(next) {
@@ -207,7 +212,7 @@ async function commit(next) {
   }
   settings = next;
   await finalizeTimezone(prepared);
-  void refreshIcons().catch(tellError);
+  void refreshIcons().catch(error => tellError(error, "commit: refreshIcons"));
 }
 
 // -- Network routing. Explicitly exclude browser-defined fallback proxies. --
@@ -228,7 +233,7 @@ async function handleProxyRequest(details) {
     }
     return proxy ? [proxy, null] : null;
   } catch (error) {
-    tellError(error);
+    tellError(error, "handleProxyRequest");
     // The blocking webRequest handler below denies requests if startup fails.
     return null;
   }
@@ -255,7 +260,7 @@ async function validateRequestRoute(details) {
     }
     return {};
   } catch (error) {
-    tellError(error);
+    tellError(error, "validateRequestRoute");
     return { cancel: true };
   }
 }
@@ -304,7 +309,7 @@ async function openInContainer(tab, url, target, closeSource = false, previousUr
       }, 200);
     }
   } catch (error) {
-    tellError(error);
+    tellError(error, "openInContainer");
     notices.set(tab.id, "Could not open the assigned container.");
     void updateIcon(tab);
   } finally {
@@ -332,7 +337,7 @@ async function interceptNavigation(details) {
     setTimeout(() => void openInContainer(tab, details.url, target, false, previousUrl), 0);
     return { cancel: true };
   } catch (error) {
-    tellError(error);
+    tellError(error, "interceptNavigation");
     return { cancel: true };
   }
 }
@@ -391,7 +396,7 @@ browser.menus.onClicked.addListener((info, tab) => {
       await commit(next);
     }
     if (storeForTab(tab) !== target) await openInContainer(tab, tab.url, target, true);
-  }).catch(tellError);
+  }).catch(error => tellError(error, "menus.onClicked"));
 });
 
 // -- Popup and options API. All writes are serialized in the background. --
@@ -463,7 +468,7 @@ async function mutate(message) {
   }
   await commit(next);
   if (message.action === "select-profile" && next.reload && message.tabId !== undefined) {
-    await browser.tabs.reload(message.tabId, { bypassCache: true }).catch(tellError);
+    await browser.tabs.reload(message.tabId, { bypassCache: true }).catch(error => tellError(error, "mutate: reload tab"));
   }
   return {};
 }
@@ -512,19 +517,19 @@ async function initialize() {
       // Preserve the settings page and proxy routing if script registration fails.
       // The next successful configuration change retries timezone registration.
       await browser.storage.local.set({ [SETTINGS_KEY]: settings });
-      tellError(new Error("Timezone setup failed: " + error.message));
+      tellError(error, "initialize: timezone setup", "Timezone setup failed: " + error.message);
     }
-    await rebuildMenus().catch(tellError);
+    await rebuildMenus().catch(error => tellError(error, "initialize: rebuildMenus"));
     try {
       const theme = await browser.theme.getCurrent();
       iconColor = theme.colors?.icons || (matchMedia("(prefers-color-scheme: dark)").matches ? "white" : "black");
     } catch (error) {
-      tellError(error);
+      tellError(error, "initialize: theme.getCurrent");
     }
     await refreshIcons();
   } catch (error) {
     startupError = error.message || String(error);
-    tellError(error);
+    tellError(error, "initialize");
     throw error;
   }
 }
@@ -533,7 +538,7 @@ const ready = initialize();
 ready.catch(() => {});
 
 browser.proxy.onRequest.addListener(handleProxyRequest, NETWORK);
-browser.proxy.onError.addListener(error => tellError(error));
+browser.proxy.onError.addListener(error => tellError(error, "proxy.onError"));
 browser.webRequest.onBeforeRequest.addListener(interceptNavigation, WEB_NAVIGATION, ["blocking"]);
 browser.webRequest.onBeforeSendHeaders.addListener(validateRequestRoute, NETWORK, ["blocking"]);
 browser.webRequest.onCompleted.addListener(forgetRequest, NETWORK);
@@ -567,7 +572,7 @@ browser.webNavigation.onCommitted.addListener(details => {
 });
 browser.theme.onUpdated.addListener(({theme}) => {
   iconColor = theme.colors?.icons || (matchMedia("(prefers-color-scheme: dark)").matches ? "white" : "black");
-  void refreshIcons().catch(tellError);
+  void refreshIcons().catch(error => tellError(error, "theme.onUpdated"));
 });
 
 function onContainerChange(removedId) {
@@ -581,7 +586,7 @@ function onContainerChange(removedId) {
     }
     await commit(next);
     await rebuildMenus();
-  }).catch(tellError);
+  }).catch(error => tellError(error, "onContainerChange"));
 }
 browser.contextualIdentities.onCreated.addListener(() => onContainerChange());
 browser.contextualIdentities.onUpdated.addListener(() => onContainerChange());
