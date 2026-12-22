@@ -18,14 +18,18 @@ const MENU_ROOT = "always-container";
 const NETWORK = { urls: ["<all_urls>"] };
 const WEB_NAVIGATION = { urls: ["http://*/*", "https://*/*"], types: ["main_frame"] };
 
-function tellError(error, operation, message = error?.message || String(error)) {
-  warning = message;
+function logError(error, operation, message = error?.message || String(error)) {
   const errorStack = error?.stack || "(not supplied)";
   const reportingStack = new Error().stack || "(not available)";
   console.warn(
     `[Toggle Proxy] ${operation}: ${message}\nOriginal stack:\n${errorStack}\nReporting stack:\n${reportingStack}`,
     error
   );
+}
+
+function tellError(error, operation, message = error?.message || String(error)) {
+  warning = message;
+  logError(error, operation, message);
 }
 
 function storeForTab(tab) {
@@ -540,7 +544,8 @@ const ready = initialize();
 ready.catch(() => {});
 
 browser.proxy.onRequest.addListener(handleProxyRequest, NETWORK);
-browser.proxy.onError.addListener(error => tellError(error, "proxy.onError"));
+// Firefox may report internal errors without an associated request or tab.
+browser.proxy.onError.addListener(error => logError(error, "proxy.onError"));
 browser.webRequest.onBeforeRequest.addListener(interceptNavigation, WEB_NAVIGATION, ["blocking"]);
 browser.webRequest.onBeforeSendHeaders.addListener(validateRequestRoute, NETWORK, ["blocking"]);
 browser.webRequest.onCompleted.addListener(forgetRequest, NETWORK);

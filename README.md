@@ -69,4 +69,6 @@ routing extensions may conflict.
 
 Reported background warnings include the failing operation, the original error
 stack (if supplied by Firefox) and the extension reporting stack in the add-on
-console. No persistent log is created.
+console. Browser proxy error events without an associated request or tab are
+logged without setting a global user-facing warning. Detected routing failures
+and request blocks remain visible in the interface. No persistent log is created.
