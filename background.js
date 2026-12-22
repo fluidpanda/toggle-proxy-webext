@@ -142,6 +142,8 @@ async function executeTimezone(tabId, timezone, newRevision, frameId, origin) {
 
 async function refreshTabTimezone(tab, newRevision = revision) {
   if (newRevision !== revision || tab.id === undefined) return;
+  // Extension documents do not need a timezone override. Firefox blocks injection there.
+  if (tab.url?.startsWith("moz-extension:")) return;
   const policy = profilePolicy(profileForStore(settings, storeForTab(tab)));
   try {
     if (!policy.timezone) {

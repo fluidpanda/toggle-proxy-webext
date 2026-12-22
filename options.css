@@ -8,7 +8,7 @@
   --panel-radius: 16px;
   --field-radius: 8px;
 }
-body { font: 14px system-ui, sans-serif; color: var(--in-content-page-color); background: var(--bg); margin: 0 auto; padding: 30px 28px 48px; max-width: 1150px; }
+body { font: 14px system-ui, sans-serif; color: var(--in-content-page-color, CanvasText); background: var(--bg); margin: 0 auto; padding: 30px 28px 48px; max-width: 1150px; }
 [hidden] { display: none !important; }
 .page-header, .section-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .page-header { border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 24px; }

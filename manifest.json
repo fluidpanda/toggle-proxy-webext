@@ -14,7 +14,7 @@
   "background": {
     "scripts": ["timezone.js", "proxy-exclusions.js", "state.js", "icons.js", "background.js"]
   },
-  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "options_ui": { "page": "options.html", "open_in_tab": true, "browser_style": true },
   "permissions": [
     "proxy", "storage", "scripting", "cookies", "contextualIdentities",
     "menus", "tabs", "webRequest", "webRequestBlocking", "webNavigation", "<all_urls>"
