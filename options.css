@@ -8,7 +8,7 @@
   --panel-radius: 16px;
   --field-radius: 8px;
 }
-body { font: 14px system-ui, sans-serif; color: var(--in-content-page-color, CanvasText); background: var(--bg); margin: 0 auto; padding: 30px 28px 48px; max-width: 1150px; }
+body { font: 14px system-ui, sans-serif; font-feature-settings: "ss02", "cpsp"; color: var(--in-content-page-color, CanvasText); background: var(--bg); margin: 0 auto; padding: 30px 28px 48px; max-width: 1150px; }
 [hidden] { display: none !important; }
 .page-header, .section-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .page-header { border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 24px; }
@@ -25,7 +25,7 @@ h3 { font-size: 15px; margin: 0 0 14px; font-weight: 600; }
 .profile-row:first-child { border-top-left-radius: calc(var(--panel-radius) - 1px); border-top-right-radius: calc(var(--panel-radius) - 1px); }
 .profile-row:last-child { border-bottom-left-radius: calc(var(--panel-radius) - 1px); border-bottom-right-radius: calc(var(--panel-radius) - 1px); }
 .profile-row.selected { background: var(--active); }
-.profile-description { flex: 1; min-width: 0; cursor: pointer; text-align: left; border: 0; padding: 3px 4px; background: transparent; color: inherit; }
+.profile-description { flex: 1; min-width: 0; cursor: pointer; text-align: left; border: 0; padding: 3px 4px; background: transparent; color: inherit; font-feature-settings: "ss02", "cpsp";}
 .profile-description strong, .profile-description small { display: block; overflow-wrap: anywhere; }
 small, .muted { color: var(--muted); font-size: 12px; }
 .profile-description strong { font-weight: 600; margin-bottom: 3px; }
